@@ -8,6 +8,7 @@ version = 1.0.0
 requirements = python3,pygame
 orientation = landscape
 fullscreen = 1
+android.skip_update = True
 
 [buildozer]
 log_level = 2

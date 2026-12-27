@@ -1,0 +1,17 @@
+[app]
+title = MiniCraft 3D
+package.name = minicraft3d
+package.domain = org.minicraft
+source.dir = .
+source.include_exts = py,txt,png,jpg,kv
+version = 1.0.0
+requirements = python3,pygame
+orientation = landscape
+fullscreen = 1
+
+[buildozer]
+log_level = 2
+warn_on_root = 1
+
+[app:android]
+# Android packaging is configured by the Buildozer defaults and p4a SDL2 bootstrap.

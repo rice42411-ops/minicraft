@@ -6,6 +6,7 @@ source.dir = .
 source.include_exts = py,txt,png,jpg,kv
 version = 1.0.0
 requirements = python3,pygame
+p4a.local_recipes = ./p4a-recipes 
 orientation = landscape
 fullscreen = 1
 android.skip_update = True

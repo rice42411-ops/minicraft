@@ -1,6 +1,6 @@
 --- cpython-3.11.9/Lib/ensurepip/__init__.py
 +++ cpython-3.11.9.mod/Lib/ensurepip/__init__.py
-@@ -111,7 +111,14 @@
+@@ -1,5 +1,13 @@
  import runpy
  import sys
 -sys.path = {additional_paths or []} + sys.path

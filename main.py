@@ -46,8 +46,8 @@ world = {}
 
 random.seed(12)
 
-for x in range(32):
-    for z in range(32):
+for x in range(96):
+    for z in range(96):
         height = 4 + int(
             2 * math.sin(x * 0.22) +
             2 * math.cos(z * 0.19) +
@@ -67,8 +67,8 @@ for x in range(32):
             world[(x, y, z)] = block
 
 # Пещеры и руды
-for x in range(2, 30):
-    for z in range(2, 30):
+for x in range(2, 94):
+    for z in range(2, 94):
         for y in range(1, 3):
             pos = (x, y, z)
 
@@ -96,8 +96,8 @@ for x in range(2, 30):
                 world[pos] = "coal"
 
 # Пустыня
-for x in range(22, 32):
-    for z in range(32):
+for x in range(70, 96):
+    for z in range(96):
         for y in range(20):
             pos = (x, y, z)
             if pos in world and world[pos] == "grass":
@@ -128,6 +128,28 @@ for x, z in [(3, 4), (10, 5), (6, 12)]:
         for dz in range(-1, 2):
             for dy in range(2):
                 pos = (x + dx, ground + 2 + dy, z + dz)
+                if pos not in world:
+                    world[pos] = "leaves"
+
+# Дополнительные деревья в большом мире
+for _ in range(110):
+    tx = random.randint(4, 66)
+    tz = random.randint(4, 94)
+    if (tx, tz) in [(3, 4), (10, 5), (6, 12)]:
+        continue
+    ground_blocks = [y for (bx, y, bz) in world if bx == tx and bz == tz]
+    if not ground_blocks:
+        continue
+    ground = max(ground_blocks) + 1
+    # Не ставим деревья в озеро и на воду
+    if world.get((tx, ground - 1, tz)) != "grass":
+        continue
+    for y in range(ground, ground + 3):
+        world[(tx, y, tz)] = "wood"
+    for dx in range(-1, 2):
+        for dz in range(-1, 2):
+            for dy in range(2):
+                pos = (tx + dx, ground + 2 + dy, tz + dz)
                 if pos not in world:
                     world[pos] = "leaves"
 
@@ -187,6 +209,8 @@ def draw_world():
     faces_to_draw = []
 
     for (bx, by, bz), block in world.items():
+        if abs(bx - px) > 22 or abs(bz - pz) > 22:
+            continue
         color = COLORS[block]
 
         for normal, vertices in FACES:
@@ -247,11 +271,10 @@ def draw_world():
 
 def ground_height(x, z):
     bx, bz = math.floor(x), math.floor(z)
-    heights = [
-        y for (wx, y, wz) in world
-        if wx == bx and wz == bz
-    ]
-    return max(heights) + 1 if heights else 2
+    for y in range(80, -1, -1):
+        if (bx, y, bz) in world:
+            return y + 1
+    return 2
 
 
 # Автономный ИИ-строитель
@@ -523,9 +546,9 @@ def move_player():
 
     nx, nz = px + dx, pz + dz
 
-    if -1 < nx < 17:
+    if 0 < nx < 95:
         px = nx
-    if -5 < nz < 17:
+    if 0 < nz < 95:
         pz = nz
 
     keys = pygame.key.get_pressed()
@@ -669,7 +692,7 @@ while running:
 
     draw_controls()
 
-    info = font.render("MINICRAFT 3D | FPS: " +
+    info = font.render("MINICRAFT 3D | BIG WORLD | FPS: " +
                        str(int(clock.get_fps())), True, (255,255,255))
     screen.blit(info, (10, 10))
 

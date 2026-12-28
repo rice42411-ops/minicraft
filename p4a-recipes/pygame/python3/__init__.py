@@ -1,6 +1,8 @@
-from pythonforandroid.recipes.python3 import Python3Recipe
+from pythonforandroid.recipes.pygame import Pygame2Recipe
 
-class Python311Recipe(Python3Recipe):
-    version = "3.11.9"
+class Pygame261Recipe(Pygame2Recipe):
+    version = "2.6.1"
+    url = "https://github.com/pygame/pygame/archive/{version}.tar.gz"
+    hostpython_prerequisites = ["setuptools", "Cython<3"]
 
-recipe = Python311Recipe()
+recipe = Pygame261Recipe()

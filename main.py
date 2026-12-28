@@ -162,12 +162,15 @@ velocity_y = 0.0
 FOV = 500
 actions = set()
 touches = {}
-joystick_center = (90, H - 105)
-joystick_radius = 65
+joystick_center = (int(W * 0.13), int(H * 0.78))
+joystick_radius = max(48, int(min(W, H) * 0.085))
+joystick_vector = [0.0, 0.0]
+joystick_finger = None
 camera_touch = None
 camera_last = None
 dragging = False
 last_mouse = None
+mouse_button = None
 
 # Грани куба
 FACES = [
@@ -382,16 +385,14 @@ def draw_builder():
         (sx - size // 3, sy - size, 2 * size // 3, size)
     )
 
-# Сенсорные кнопки
+# Сенсорные кнопки: расположение адаптируется под размер экрана
+button_size = max(54, int(min(W, H) * 0.085))
 buttons = {
-    "forward": pygame.Rect(105, 668, 60, 55),
-    "back": pygame.Rect(65, H-305, 60, 45),
-    "left": pygame.Rect(5, H-355, 55, 55),
-    "right": pygame.Rect(130, H-355, 55, 55),
-    "jump": pygame.Rect(W-85, H-415, 75, 65),
-    "mine": pygame.Rect(W-195, H-325, 90, 55),
-    "place": pygame.Rect(W-95, H-325, 90, 55),
-    "craft": pygame.Rect(W-195, H-405, 180, 55)
+    "jump": pygame.Rect(W - button_size - 22, H - button_size * 2.15, button_size, button_size),
+    "sprint": pygame.Rect(W - button_size * 2.25, H - button_size * 1.15, button_size, button_size),
+    "mine": pygame.Rect(W - button_size * 2.25, H - button_size * 2.25, button_size * 1.35, button_size * 0.82),
+    "place": pygame.Rect(W - button_size * 1.05 - 12, H - button_size * 2.25, button_size * 1.35, button_size * 0.82),
+    "craft": pygame.Rect(W - button_size * 2.25, H - button_size * 3.2, button_size * 2.55, button_size * 0.75)
 }
 
 # Ячейки выбора блоков
@@ -415,13 +416,10 @@ inventory_rects = [
 ]
 
 labels = {
-    "forward": "▲",
-    "back": "▼",
-    "left": "◀",
-    "right": "▶",
-    "jump": "JUMP",
-    "mine": "MINE",
-    "place": "PLACE",
+    "jump": "ПРЫЖОК",
+    "sprint": "БЕГ",
+    "mine": "КОПАТЬ",
+    "place": "СТАВИТЬ",
     "craft": "КРАФТ"
 }
 
@@ -444,13 +442,24 @@ def draw_controls():
         item_label = item_label_font.render(item_names[item], True, (255, 255, 255))
         screen.blit(item_label, item_label.get_rect(center=(rect.centerx, rect.bottom + 12)))
 
+    # Аналоговый джойстик
+    cx, cy = joystick_center
+    pygame.draw.circle(screen, (35, 45, 55), (cx, cy), joystick_radius)
+    pygame.draw.circle(screen, (190, 200, 210), (cx, cy), joystick_radius, 3)
+    knob_x = int(cx + joystick_vector[0] * joystick_radius)
+    knob_y = int(cy + joystick_vector[1] * joystick_radius)
+    pygame.draw.circle(screen, (105, 125, 145), (knob_x, knob_y), int(joystick_radius * 0.43))
+    pygame.draw.circle(screen, (225, 230, 235), (knob_x, knob_y), int(joystick_radius * 0.43), 2)
 
+    # Кнопки действий
     for name, rect in buttons.items():
-        pygame.draw.rect(screen, (45, 55, 65), rect, border_radius=10)
-        pygame.draw.rect(screen, (190, 200, 210), rect, 2, border_radius=10)
-
-        text = font.render(labels[name], True, (255, 255, 255))
+        active = name in actions
+        fill = (75, 105, 125) if active else (45, 55, 65)
+        pygame.draw.rect(screen, fill, rect, border_radius=10)
+        pygame.draw.rect(screen, (210, 220, 230), rect, 2, border_radius=10)
+        text = item_label_font.render(labels[name], True, (255, 255, 255))
         screen.blit(text, text.get_rect(center=rect.center))
+
 
 def ray_action(place=False):
     global world
@@ -514,44 +523,38 @@ def handle_button(name):
 def move_player():
     global px, py, pz, velocity_y
 
+    keys = pygame.key.get_pressed()
     speed = 0.09
+    if "sprint" in actions or keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]:
+        speed *= 1.65
 
-    forward = ("forward" in actions or
-               pygame.key.get_pressed()[pygame.K_w])
-    backward = ("back" in actions or
-                pygame.key.get_pressed()[pygame.K_s])
-    left = ("left" in actions or
-            pygame.key.get_pressed()[pygame.K_a])
-    right = ("right" in actions or
-             pygame.key.get_pressed()[pygame.K_d])
+    # Аналоговый джойстик: X — в стороны, Y — вперёд/назад.
+    move_x = joystick_vector[0]
+    move_y = -joystick_vector[1]
 
-    dx = 0
-    dz = 0
+    # Клавиатура и кнопки остаются доступными.
+    if "forward" in actions or keys[pygame.K_w] or keys[pygame.K_UP]:
+        move_y = max(move_y, 1.0)
+    if "back" in actions or keys[pygame.K_s] or keys[pygame.K_DOWN]:
+        move_y = min(move_y, -1.0)
+    if "left" in actions or keys[pygame.K_a]:
+        move_x = min(move_x, -1.0)
+    if "right" in actions or keys[pygame.K_d]:
+        move_x = max(move_x, 1.0)
 
-    if forward:
-        dx += math.sin(yaw) * speed
-        dz += math.cos(yaw) * speed
+    magnitude = math.sqrt(move_x * move_x + move_y * move_y)
+    if magnitude > 1:
+        move_x /= magnitude
+        move_y /= magnitude
 
-    if backward:
-        dx -= math.sin(yaw) * speed
-        dz -= math.cos(yaw) * speed
-
-    if left:
-        dx -= math.cos(yaw) * speed
-        dz += math.sin(yaw) * speed
-
-    if right:
-        dx += math.cos(yaw) * speed
-        dz -= math.sin(yaw) * speed
+    dx = (math.sin(yaw) * move_y + math.cos(yaw) * move_x) * speed
+    dz = (math.cos(yaw) * move_y - math.sin(yaw) * move_x) * speed
 
     nx, nz = px + dx, pz + dz
-
     if 0 < nx < 95:
         px = nx
     if 0 < nz < 95:
         pz = nz
-
-    keys = pygame.key.get_pressed()
 
     if ("jump" in actions or keys[pygame.K_SPACE]) and abs(velocity_y) < 0.001:
         if py <= ground_height(px, pz) + 1.61:
@@ -564,6 +567,8 @@ def move_player():
     if py < floor:
         py = floor
         velocity_y = 0
+
+
 print("РАЗМЕР ЭКРАНА:", W, H, flush=True)
 print("КНОПКИ:", buttons, flush=True)
 def mouse_to_screen(pos):
@@ -587,6 +592,25 @@ def inventory_at(pos):
             return True
     return False
 
+def update_actions_from_touches():
+    actions.clear()
+    for data in touches.values():
+        if data.get("kind") == "button":
+            name = data.get("button")
+            if name in ("jump", "sprint"):
+                actions.add(name)
+
+def set_joystick(pos):
+    global joystick_vector
+    cx, cy = joystick_center
+    dx = (pos[0] - cx) / float(joystick_radius)
+    dy = (pos[1] - cy) / float(joystick_radius)
+    length = math.sqrt(dx * dx + dy * dy)
+    if length > 1:
+        dx /= length
+        dy /= length
+    joystick_vector = [dx, dy]
+
 running = True
 
 while running:
@@ -608,80 +632,95 @@ while running:
 
         elif event.type == pygame.MOUSEBUTTONDOWN:
             pos = mouse_to_screen(event.pos)
+            if inventory_at(pos):
+                continue
+
             name = button_at(pos)
-            print("RAW:", event.pos,
-                  "WINDOW:", pygame.display.get_window_size(),
-                  "SCREEN:", (W, H),
-                  "TOUCH:", pos,
-                  "BUTTON:", name, flush=True)
             if name:
-                if name in ("mine", "place"):
+                if name in ("mine", "place", "craft"):
                     handle_button(name)
                 else:
                     actions.add(name)
+                    mouse_button = name
+            elif math.dist(pos, joystick_center) <= joystick_radius * 1.6:
+                set_joystick(pos)
+                mouse_button = "joystick"
             else:
                 dragging = True
                 last_mouse = pos
 
         elif event.type == pygame.MOUSEBUTTONUP:
-            actions.clear()
+            if mouse_button:
+                actions.discard(mouse_button)
+            mouse_button = None
+            joystick_vector = [0.0, 0.0]
             dragging = False
             last_mouse = None
 
-        elif event.type == pygame.MOUSEMOTION and dragging:
+        elif event.type == pygame.MOUSEMOTION:
             pos = mouse_to_screen(event.pos)
-
-            if last_mouse:
-                dx = pos[0] - last_mouse[0]
-                dy = pos[1] - last_mouse[1]
-                yaw += dx * 0.008
-                pitch -= dy * 0.008
-                pitch = max(-1.0, min(1.0, pitch))
-
-            last_mouse = pos
+            if mouse_button == "joystick":
+                set_joystick(pos)
+            elif dragging:
+                if last_mouse:
+                    dx = pos[0] - last_mouse[0]
+                    dy = pos[1] - last_mouse[1]
+                    yaw += dx * 0.006
+                    pitch -= dy * 0.006
+                    pitch = max(-1.0, min(1.0, pitch))
+                last_mouse = pos
 
         elif event.type == pygame.FINGERDOWN:
             pos = (int(event.x * W), int(event.y * H))
+
+            if inventory_at(pos):
+                touches[event.finger_id] = {"kind": "inventory", "pos": pos}
+                continue
+
             name = button_at(pos)
-
-            touches[event.finger_id] = pos
-
-            if name in ("mine", "place", "jump"):
-                if name in ("mine", "place"):
-                    handle_button(name)
-                else:
-                    actions.add("jump")
-
-            elif name in ("forward", "back", "left", "right"):
-                actions.add(name)
-
-            elif pos[0] > W // 2:
+            if name in ("mine", "place", "craft"):
+                handle_button(name)
+                touches[event.finger_id] = {"kind": "tap", "pos": pos}
+            elif name in ("jump", "sprint"):
+                touches[event.finger_id] = {"kind": "button", "button": name, "pos": pos}
+                update_actions_from_touches()
+            elif (joystick_finger is None and
+                  math.dist(pos, joystick_center) <= joystick_radius * 1.7):
+                joystick_finger = event.finger_id
+                touches[event.finger_id] = {"kind": "joystick", "pos": pos}
+                set_joystick(pos)
+            else:
+                touches[event.finger_id] = {"kind": "camera", "pos": pos}
                 camera_touch = event.finger_id
                 camera_last = pos
 
         elif event.type == pygame.FINGERMOTION:
             pos = (int(event.x * W), int(event.y * H))
-            touches[event.finger_id] = pos
+            data = touches.get(event.finger_id)
+            if data is None:
+                continue
+            data["pos"] = pos
 
-            if event.finger_id == camera_touch:
-                if camera_last:
+            if data["kind"] == "joystick":
+                set_joystick(pos)
+            elif data["kind"] == "camera" and event.finger_id == camera_touch:
+                if camera_last is not None:
                     dx = pos[0] - camera_last[0]
                     dy = pos[1] - camera_last[1]
-
-                    yaw += dx * 0.008
-                    pitch -= dy * 0.008
+                    yaw += dx * 0.006
+                    pitch -= dy * 0.006
                     pitch = max(-1.0, min(1.0, pitch))
-
                 camera_last = pos
 
         elif event.type == pygame.FINGERUP:
-            touches.pop(event.finger_id, None)
-            actions.clear()
-
+            data = touches.pop(event.finger_id, None)
+            if data and data.get("kind") == "joystick":
+                joystick_finger = None
+                joystick_vector = [0.0, 0.0]
             if event.finger_id == camera_touch:
                 camera_touch = None
                 camera_last = None
-
+            update_actions_from_touches()
 
     move_player()
     update_builder()

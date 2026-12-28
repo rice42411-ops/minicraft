@@ -1,0 +1,11 @@
+--- a/Lib/site.py
++++ b/Lib/site.py
+@@ -487,7 +487,8 @@
+                     if key == 'include-system-site-packages':
+                         system_site = value.lower()
+                     elif key == 'home':
+-                        sys._home = value
++                        # this is breaking pyconfig.h path detection with venv
++                        print('Ignoring "sys._home = value" override')
+
+         sys.prefix = sys.exec_prefix = site_prefix

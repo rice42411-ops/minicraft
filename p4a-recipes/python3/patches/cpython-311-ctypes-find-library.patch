@@ -1,0 +1,16 @@
+--- Python-3.11.5/Lib/ctypes/util.py
++++ Python-3.11.5.mod/Lib/ctypes/util.py
+@@ -4,7 +4,15 @@
+ import sys
+
+ # find_library(name) returns the pathname of a library, or None.
+-if os.name == "nt":
++
++# This patch overrides the find_library to look in the right places on
++# Android
++if True:
++    from android._ctypes_library_finder import find_library as _find_lib
++    def find_library(name):
++        return _find_lib(name)
++
++elif os.name == "nt":

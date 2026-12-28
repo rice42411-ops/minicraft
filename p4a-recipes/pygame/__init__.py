@@ -1,4 +1,3 @@
-
 from pythonforandroid.recipes.pygame import Pygame2Recipe
 
 class Pygame261Recipe(Pygame2Recipe):

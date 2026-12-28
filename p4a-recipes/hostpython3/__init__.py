@@ -1,6 +1,6 @@
-from pythonforandroid.recipes.hostpython3 import Hostpython3Recipe
+from pythonforandroid.recipes.hostpython3 import HostPython3Recipe
 
-class Hostpython311Recipe(Hostpython3Recipe):
+class HostPython311Recipe(HostPython3Recipe):
     version = "3.11.9"
 
-recipe = Hostpython311Recipe()
+recipe = HostPython311Recipe()

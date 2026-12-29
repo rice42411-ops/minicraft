@@ -1,6 +1,8 @@
 import pygame
 import math
 import random
+import json
+import os
 
 pygame.init()
 
@@ -24,7 +26,12 @@ COLORS = {
     "water": (45, 110, 220),
     "coal": (35, 35, 35),
     "iron": (190, 150, 120),
-    "diamond": (40, 230, 220)
+    "diamond": (40, 230, 220),
+    "glass": (150, 220, 235),
+    "brick": (165, 75, 55),
+    "table": (145, 95, 50),
+    "chair": (175, 120, 65),
+    "bed": (190, 70, 90)
 }
 
 # Инвентарь игрока
@@ -36,7 +43,13 @@ inventory = {
     "wood": 0,
     "dirt": 0,
     "planks": 0,
-    "sticks": 0
+    "sticks": 0,
+    "glass": 0,
+    "brick": 0,
+    "table": 0,
+    "chair": 0,
+    "bed": 0,
+    "sword": 1
 }
 
 selected_block = "dirt"
@@ -158,6 +171,57 @@ px, py, pz = 8.0, 6.0, -4.0
 yaw = 0.0
 pitch = 0.0
 velocity_y = 0.0
+player_health = 100
+day_clock = 0.0
+SAVE_FILE = "minicraft_save.json"
+last_save_time = 0
+
+def save_game():
+    """Сохраняет мир и прогресс в локальный JSON-файл."""
+    try:
+        data = {
+            "world": [[x, y, z, block] for (x, y, z), block in world.items()],
+            "inventory": inventory,
+            "player": [px, py, pz, yaw, pitch],
+            "health": player_health,
+            "day_clock": day_clock,
+            "mobs": mobs
+        }
+        with open(SAVE_FILE, "w", encoding="utf-8") as save_file:
+            json.dump(data, save_file, ensure_ascii=False)
+        return True
+    except Exception as error:
+        print("Не удалось сохранить мир:", error, flush=True)
+        return False
+
+def load_game():
+    """Загружает последнее сохранение, если оно существует."""
+    global world, px, py, pz, yaw, pitch, player_health, day_clock, mobs
+    try:
+        if not os.path.exists(SAVE_FILE):
+            return
+        with open(SAVE_FILE, "r", encoding="utf-8") as save_file:
+            data = json.load(save_file)
+        saved_world = {}
+        for x, y, z, block in data.get("world", []):
+            if block in COLORS:
+                saved_world[(int(x), int(y), int(z))] = block
+        if saved_world:
+            world = saved_world
+        for item, amount in data.get("inventory", {}).items():
+            if item in inventory:
+                inventory[item] = max(0, int(amount))
+        player = data.get("player", [])
+        if len(player) == 5:
+            px, py, pz, yaw, pitch = map(float, player)
+        player_health = max(1, min(100, int(data.get("health", 100))))
+        day_clock = float(data.get("day_clock", 0.0))
+        saved_mobs = data.get("mobs", [])
+        if isinstance(saved_mobs, list):
+            mobs = [m for m in saved_mobs if isinstance(m, dict)]
+        print("Мир загружен!", flush=True)
+    except Exception as error:
+        print("Не удалось загрузить сохранение:", error, flush=True)
 
 FOV = 500
 actions = set()
@@ -318,6 +382,101 @@ builder = {
     "speed": 0.035
 }
 
+# Враждебные мобы и мирные животные.
+mobs = []
+for mob_type, amount in (("zombie", 9), ("skeleton", 5), ("sheep", 8), ("pig", 6), ("cow", 5)):
+    for _ in range(amount):
+        mx, mz = random.randint(5, 90), random.randint(5, 90)
+        mobs.append({
+            "type": mob_type, "x": float(mx), "z": float(mz),
+            "hp": 3 if mob_type in ("zombie", "skeleton") else 2,
+            "cooldown": 0, "wander": random.random() * math.tau
+        })
+
+load_game()
+
+def update_mobs(dt):
+    global player_health
+    for mob in mobs:
+        mob["cooldown"] = max(0, mob.get("cooldown", 0) - dt)
+        dx, dz = px - mob["x"], pz - mob["z"]
+        distance = math.hypot(dx, dz)
+        hostile = mob["type"] in ("zombie", "skeleton")
+        if hostile and distance < 11 and distance > 0.1:
+            speed = 0.018 if mob["type"] == "zombie" else 0.012
+            mob["x"] += dx / distance * speed * dt * 60
+            mob["z"] += dz / distance * speed * dt * 60
+        elif not hostile:
+            mob["wander"] = mob.get("wander", 0) + dt * 0.35
+            mob["x"] += math.cos(mob["wander"]) * 0.004 * dt * 60
+            mob["z"] += math.sin(mob["wander"]) * 0.004 * dt * 60
+        mob["x"] = max(1, min(94, mob["x"]))
+        mob["z"] = max(1, min(94, mob["z"]))
+        if hostile and distance < 1.35 and mob["cooldown"] <= 0:
+            player_health = max(0, player_health - (8 if mob["type"] == "zombie" else 5))
+            mob["cooldown"] = 1.1
+            if player_health == 0:
+                player_health = 100
+                px, pz = 8.0, 8.0
+                py = ground_height(px, pz) + 1.6
+                print("Вы возродились!", flush=True)
+
+def attack_mob():
+    target = None
+    best = 2.8
+    for mob in mobs:
+        distance = math.hypot(mob["x"] - px, mob["z"] - pz)
+        if distance < best:
+            best, target = distance, mob
+    if target is not None:
+        target["hp"] -= 1
+        if target["hp"] <= 0:
+            mobs.remove(target)
+            inventory["sticks"] += 1
+            if target["type"] in ("zombie", "skeleton"):
+                inventory["coal"] += 1
+        return
+
+def draw_mobs():
+    colors = {
+        "zombie": (45, 145, 65), "skeleton": (220, 220, 205),
+        "sheep": (235, 235, 225), "pig": (235, 135, 155),
+        "cow": (105, 75, 55)
+    }
+    for mob in mobs:
+        ground = ground_height(mob["x"], mob["z"])
+        point = project((mob["x"], ground + 1.0, mob["z"]))
+        if point is None:
+            continue
+        sx, sy, depth = point
+        size = max(3, min(24, int(95 / depth)))
+        color = colors.get(mob["type"], (180, 180, 180))
+        pygame.draw.rect(screen, color, (sx - size // 2, sy - size, size, size * 2))
+        pygame.draw.circle(screen, (25, 25, 25), (sx, sy - size // 2), max(1, size // 7))
+        if mob["type"] in ("zombie", "skeleton"):
+            pygame.draw.rect(screen, (70, 20, 20), (sx - size // 2, sy - size - 5, size, 3))
+            pygame.draw.rect(screen, (220, 45, 45), (sx - size // 2, sy - size - 5,
+                                                    int(size * mob["hp"] / 3), 3))
+
+def draw_health():
+    bar_x, bar_y, bar_w, bar_h = 12, 42, 180, 18
+    pygame.draw.rect(screen, (45, 35, 35), (bar_x, bar_y, bar_w, bar_h), border_radius=5)
+    pygame.draw.rect(screen, (210, 45, 55),
+                     (bar_x, bar_y, int(bar_w * player_health / 100), bar_h), border_radius=5)
+    label = item_label_font.render("ЗДОРОВЬЕ " + str(player_health), True, (255, 255, 255))
+    screen.blit(label, (bar_x + bar_w + 8, bar_y))
+
+def draw_sky():
+    # Полный цикл дня и ночи: 0..1.
+    phase = (day_clock % 120.0) / 120.0
+    daylight = max(0.12, (math.sin(phase * math.tau - math.pi / 2) + 1) / 2)
+    sky = (int(18 + 97 * daylight), int(25 + 160 * daylight), int(55 + 190 * daylight))
+    screen.fill(sky)
+    if daylight < 0.42:
+        darkness = pygame.Surface((W, H), pygame.SRCALPHA)
+        darkness.fill((8, 12, 38, int((0.42 - daylight) * 105)))
+        screen.blit(darkness, (0, 0))
+
 def update_builder():
     now = pygame.time.get_ticks()
 
@@ -392,11 +551,13 @@ buttons = {
     "sprint": pygame.Rect(W - button_size * 2.25, H - button_size * 1.15, button_size, button_size),
     "mine": pygame.Rect(W - button_size * 2.25, H - button_size * 2.25, button_size * 1.35, button_size * 0.82),
     "place": pygame.Rect(W - button_size * 1.05 - 12, H - button_size * 2.25, button_size * 1.35, button_size * 0.82),
-    "craft": pygame.Rect(W - button_size * 2.25, H - button_size * 3.2, button_size * 2.55, button_size * 0.75)
+    "craft": pygame.Rect(W - button_size * 2.25, H - button_size * 3.2, button_size * 2.55, button_size * 0.75),
+    "attack": pygame.Rect(W - button_size * 3.75, H - button_size * 1.15, button_size * 1.35, button_size)
 }
 
 # Ячейки выбора блоков
-inventory_items = ["dirt", "stone", "wood", "coal", "iron", "diamond", "planks", "sticks"]
+inventory_items = ["dirt", "stone", "wood", "coal", "iron", "diamond",
+                   "planks", "sticks", "glass", "brick", "table", "chair", "bed", "sword"]
 
 item_names = {
     "dirt": "Земля",
@@ -406,12 +567,18 @@ item_names = {
     "iron": "Железо",
     "diamond": "Алмаз",
     "planks": "Доски",
-    "sticks": "Палки"
+    "sticks": "Палки",
+    "glass": "Стекло",
+    "brick": "Кирпич",
+    "table": "Стол",
+    "chair": "Стул",
+    "bed": "Кровать",
+    "sword": "Меч"
 }
 item_label_font = pygame.font.Font(None, 18)
 
 inventory_rects = [
-    pygame.Rect(10 + i * 82, 85, 76, 65)
+    pygame.Rect(10 + (i % 7) * 82, 85 + (i // 7) * 72, 76, 62)
     for i in range(len(inventory_items))
 ]
 
@@ -420,7 +587,8 @@ labels = {
     "sprint": "БЕГ",
     "mine": "КОПАТЬ",
     "place": "СТАВИТЬ",
-    "craft": "КРАФТ"
+    "craft": "КРАФТ",
+    "attack": "УДАР"
 }
 
 def draw_controls():
@@ -483,7 +651,7 @@ def ray_action(place=False):
 
         if pos in world:
             if place and previous is not None:
-                if inventory.get(selected_block, 0) > 0:
+                if selected_block in COLORS and inventory.get(selected_block, 0) > 0:
                     world[previous] = selected_block
                     inventory[selected_block] -= 1
             elif not place:
@@ -505,12 +673,23 @@ def ray_action(place=False):
 
 
 def craft_planks():
-    if inventory["wood"] >= 1:
-        inventory["wood"] -= 1
-        inventory["planks"] += 4
-        print("Создано 4 доски!", flush=True)
-    else:
-        print("Недостаточно дерева!", flush=True)
+    # Кнопка крафта последовательно создаёт доступные предметы.
+    recipes = [
+        ("wood", 1, "planks", 4, "Созданы 4 доски"),
+        ("stone", 2, "brick", 2, "Созданы 2 кирпича"),
+        ("coal", 1, "glass", 1, "Создано стекло"),
+        ("planks", 3, "table", 1, "Создан стол"),
+        ("planks", 2, "chair", 1, "Создан стул"),
+        ("planks", 3, "bed", 1, "Создана кровать"),
+        ("iron", 2, "sword", 1, "Создан железный меч")
+    ]
+    for source_item, needed, result_item, amount, message in recipes:
+        if inventory.get(source_item, 0) >= needed:
+            inventory[source_item] -= needed
+            inventory[result_item] = inventory.get(result_item, 0) + amount
+            print(message + "!", flush=True)
+            return
+    print("Не хватает ресурсов для крафта.", flush=True)
 
 def handle_button(name):
     if name == "mine":
@@ -519,6 +698,8 @@ def handle_button(name):
         ray_action(True)
     elif name == "craft":
         craft_planks()
+    elif name == "attack":
+        attack_mob()
 
 def move_player():
     global px, py, pz, velocity_y
@@ -637,7 +818,7 @@ while running:
 
             name = button_at(pos)
             if name:
-                if name in ("mine", "place", "craft"):
+                if name in ("mine", "place", "craft", "attack"):
                     handle_button(name)
                 else:
                     actions.add(name)
@@ -678,7 +859,7 @@ while running:
                 continue
 
             name = button_at(pos)
-            if name in ("mine", "place", "craft"):
+            if name in ("mine", "place", "craft", "attack"):
                 handle_button(name)
                 touches[event.finger_id] = {"kind": "tap", "pos": pos}
             elif name in ("jump", "sprint"):
@@ -722,19 +903,31 @@ while running:
                 camera_last = None
             update_actions_from_touches()
 
+    dt = min(clock.tick(60) / 1000.0, 0.05)
+    day_clock += dt
     move_player()
     update_builder()
-    screen.fill((115, 185, 245))
+    update_mobs(dt)
+    draw_sky()
 
     draw_world()
+    draw_mobs()
     draw_builder()
 
     draw_controls()
+    draw_health()
+    phase_name = "ДЕНЬ" if math.sin((day_clock % 120.0) / 120.0 * math.tau - math.pi / 2) > -0.15 else "НОЧЬ"
+    time_label = item_label_font.render(phase_name, True, (255, 245, 170))
+    screen.blit(time_label, (W - 90, 12))
 
     info = font.render("MINICRAFT 3D | BIG WORLD | FPS: " +
                        str(int(clock.get_fps())), True, (255,255,255))
     screen.blit(info, (10, 10))
 
     pygame.display.flip()
+    if pygame.time.get_ticks() - last_save_time > 10000:
+        save_game()
+        last_save_time = pygame.time.get_ticks()
 
+save_game()
 pygame.quit()

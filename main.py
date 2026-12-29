@@ -300,72 +300,57 @@ def project(point):
     return (int(sx), int(screen_y), depth)
 
 def draw_world():
+    # Рисуем только блоки рядом с игроком, не перебирая весь мир каждый кадр.
     faces_to_draw = []
+    center_x, center_z = math.floor(px), math.floor(pz)
+    render_radius = 17
+    min_y = max(0, math.floor(py) - 12)
+    max_y = min(32, math.floor(py) + 14)
 
-    for (bx, by, bz), block in world.items():
-        if abs(bx - px) > 22 or abs(bz - pz) > 22:
-            continue
-        color = COLORS[block]
+    for bx in range(max(0, center_x - render_radius), min(96, center_x + render_radius + 1)):
+        for bz in range(max(0, center_z - render_radius), min(96, center_z + render_radius + 1)):
+            for by in range(min_y, max_y + 1):
+                block = world.get((bx, by, bz))
+                if block is None:
+                    continue
+                color = COLORS.get(block, (150, 150, 150))
 
-        for normal, vertices in FACES:
-            nx, ny, nz = normal
+                for normal, vertices in FACES:
+                    nx, ny, nz = normal
+                    if (bx + nx, by + ny, bz + nz) in world:
+                        continue
 
-            # Не рисуем грани, скрытые соседними блоками
-            neighbor = (bx + nx, by + ny, bz + nz)
-            if neighbor in world:
-                continue
+                    center = (bx + 0.5 + nx * 0.5,
+                              by + 0.5 + ny * 0.5,
+                              bz + 0.5 + nz * 0.5)
+                    if (nx * (px - center[0]) +
+                        ny * (py - center[1]) +
+                        nz * (pz - center[2])) <= 0:
+                        continue
 
-            center = (
-                bx + 0.5 + nx * 0.5,
-                by + 0.5 + ny * 0.5,
-                bz + 0.5 + nz * 0.5
-            )
+                    points = []
+                    depths = []
+                    for vx, vy, vz in vertices:
+                        projected = project((bx + vx, by + vy, bz + vz))
+                        if projected is None:
+                            break
+                        points.append((projected[0], projected[1]))
+                        depths.append(projected[2])
 
-            to_camera = (
-                px - center[0],
-                py - center[1],
-                pz - center[2]
-            )
+                    if len(points) != 4:
+                        continue
+                    shade = 0.72 + ny * 0.22
+                    face_color = tuple(min(255, int(c * shade)) for c in color)
+                    faces_to_draw.append((sum(depths) / 4, points, face_color))
 
-            if (nx * to_camera[0] +
-                ny * to_camera[1] +
-                nz * to_camera[2]) <= 0:
-                continue
-
-            points = []
-            depths = []
-
-            for vx, vy, vz in vertices:
-                p = project((bx + vx, by + vy, bz + vz))
-
-                if p is None:
-                    break
-
-                points.append((p[0], p[1]))
-                depths.append(p[2])
-
-            if len(points) != 4:
-                continue
-
-            shade = 0.72 + (ny * 0.22)
-            face_color = tuple(
-                min(255, int(c * shade)) for c in color
-            )
-
-            faces_to_draw.append(
-                (sum(depths) / 4, points, face_color)
-            )
-
-    # Дальние грани рисуем первыми
-    faces_to_draw.sort(reverse=True, key=lambda f: f[0])
-
-    for depth, points, color in faces_to_draw:
-        pygame.draw.polygon(screen, color, points)
+    faces_to_draw.sort(reverse=True, key=lambda face: face[0])
+    for depth, points, face_color in faces_to_draw:
+        pygame.draw.polygon(screen, face_color, points)
         pygame.draw.polygon(screen, (35, 35, 35), points, 1)
 
 def ground_height(x, z):
     bx, bz = math.floor(x), math.floor(z)
-    for y in range(80, -1, -1):
+    for y in range(32, -1, -1):
         if (bx, y, bz) in world:
             return y + 1
     return 2
@@ -977,7 +962,7 @@ while running:
                 camera_last = None
             update_actions_from_touches()
 
-    dt = min(clock.tick(60) / 1000.0, 0.05)
+    dt = min(clock.tick(40) / 1000.0, 0.05)
     day_clock += dt
     update_weather(dt)
     move_player()
@@ -1006,7 +991,7 @@ while running:
     screen.blit(info, (10, 10))
 
     pygame.display.flip()
-    if pygame.time.get_ticks() - last_save_time > 10000:
+    if pygame.time.get_ticks() - last_save_time > 30000:
         save_game()
         last_save_time = pygame.time.get_ticks()
 

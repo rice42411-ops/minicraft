@@ -31,7 +31,9 @@ COLORS = {
     "brick": (165, 75, 55),
     "table": (145, 95, 50),
     "chair": (175, 120, 65),
-    "bed": (190, 70, 90)
+    "bed": (190, 70, 90),
+    "gold": (235, 190, 35), "snow": (235, 245, 255),
+    "door": (125, 75, 35), "portal": (135, 55, 210), "cactus": (45, 145, 75)
 }
 
 # Инвентарь игрока
@@ -49,7 +51,9 @@ inventory = {
     "table": 0,
     "chair": 0,
     "bed": 0,
-    "sword": 1
+    "sword": 1,
+    "gold": 0, "meat": 0, "armor": 0, "shield": 0,
+    "door": 0, "portal": 0, "snow": 0, "cactus": 0
 }
 
 selected_block = "dirt"
@@ -116,6 +120,20 @@ for x in range(70, 96):
             if pos in world and world[pos] == "grass":
                 world[pos] = "sand"
 
+# Снежная область и золотая руда.
+surface_heights = {}
+for bx, by, bz in world:
+    surface_heights[(bx, bz)] = max(by, surface_heights.get((bx, bz), -1))
+for (bx, by, bz), block in list(world.items()):
+    if by == surface_heights.get((bx, bz)) and bz >= 72 and block == "grass":
+        world[(bx, by, bz)] = "snow"
+for x in range(2, 94):
+    for z in range(2, 94):
+        for y in range(1, 4):
+            pos = (x, y, z)
+            if world.get(pos) == "stone" and random.random() < 0.045:
+                world[pos] = "gold"
+
 # Озеро
 for x in range(13, 19):
     for z in range(13, 19):
@@ -175,6 +193,11 @@ player_health = 100
 day_clock = 0.0
 SAVE_FILE = "minicraft_save.json"
 last_save_time = 0
+weather = "clear"
+weather_timer = 0.0
+tamed_wolves = 0
+inventory_page = 0
+portal_world = 0
 
 def save_game():
     """Сохраняет мир и прогресс в локальный JSON-файл."""
@@ -185,7 +208,9 @@ def save_game():
             "player": [px, py, pz, yaw, pitch],
             "health": player_health,
             "day_clock": day_clock,
-            "mobs": mobs
+            "mobs": mobs,
+            "weather": weather,
+            "tamed_wolves": tamed_wolves
         }
         with open(SAVE_FILE, "w", encoding="utf-8") as save_file:
             json.dump(data, save_file, ensure_ascii=False)
@@ -196,7 +221,7 @@ def save_game():
 
 def load_game():
     """Загружает последнее сохранение, если оно существует."""
-    global world, px, py, pz, yaw, pitch, player_health, day_clock, mobs
+    global world, px, py, pz, yaw, pitch, player_health, day_clock, mobs, weather, tamed_wolves
     try:
         if not os.path.exists(SAVE_FILE):
             return
@@ -219,6 +244,8 @@ def load_game():
         saved_mobs = data.get("mobs", [])
         if isinstance(saved_mobs, list):
             mobs = [m for m in saved_mobs if isinstance(m, dict)]
+        weather = data.get("weather", weather)
+        tamed_wolves = int(data.get("tamed_wolves", tamed_wolves))
         print("Мир загружен!", flush=True)
     except Exception as error:
         print("Не удалось загрузить сохранение:", error, flush=True)
@@ -384,7 +411,7 @@ builder = {
 
 # Враждебные мобы и мирные животные.
 mobs = []
-for mob_type, amount in (("zombie", 9), ("skeleton", 5), ("sheep", 8), ("pig", 6), ("cow", 5)):
+for mob_type, amount in (("zombie", 9), ("skeleton", 5), ("sheep", 8), ("pig", 6), ("cow", 5), ("wolf", 5)):
     for _ in range(amount):
         mx, mz = random.randint(5, 90), random.randint(5, 90)
         mobs.append({
@@ -393,33 +420,85 @@ for mob_type, amount in (("zombie", 9), ("skeleton", 5), ("sheep", 8), ("pig", 6
             "cooldown": 0, "wander": random.random() * math.tau
         })
 
+mobs.append({"type": "boss", "x": 48.0, "z": 48.0, "hp": 35, "max_hp": 35, "cooldown": 0, "wander": 0.0})
+
 load_game()
 
 def update_mobs(dt):
-    global player_health
-    for mob in mobs:
+    global player_health, px, py, pz
+    for mob in mobs[:]:
         mob["cooldown"] = max(0, mob.get("cooldown", 0) - dt)
         dx, dz = px - mob["x"], pz - mob["z"]
         distance = math.hypot(dx, dz)
-        hostile = mob["type"] in ("zombie", "skeleton")
-        if hostile and distance < 11 and distance > 0.1:
-            speed = 0.018 if mob["type"] == "zombie" else 0.012
+        hostile = mob["type"] in ("zombie", "skeleton", "boss")
+        if hostile and distance < (18 if mob["type"] == "boss" else 11) and distance > 0.1:
+            speed = 0.010 if mob["type"] == "boss" else (0.018 if mob["type"] == "zombie" else 0.012)
             mob["x"] += dx / distance * speed * dt * 60
             mob["z"] += dz / distance * speed * dt * 60
+        elif mob["type"] == "tamed_wolf":
+            if distance > 2.0:
+                mob["x"] += dx / max(distance, 0.01) * 0.035 * dt * 60
+                mob["z"] += dz / max(distance, 0.01) * 0.035 * dt * 60
         elif not hostile:
             mob["wander"] = mob.get("wander", 0) + dt * 0.35
             mob["x"] += math.cos(mob["wander"]) * 0.004 * dt * 60
             mob["z"] += math.sin(mob["wander"]) * 0.004 * dt * 60
         mob["x"] = max(1, min(94, mob["x"]))
         mob["z"] = max(1, min(94, mob["z"]))
-        if hostile and distance < 1.35 and mob["cooldown"] <= 0:
-            player_health = max(0, player_health - (8 if mob["type"] == "zombie" else 5))
-            mob["cooldown"] = 1.1
+        if hostile and distance < 1.5 and mob["cooldown"] <= 0:
+            reduction = min(0.65, inventory.get("armor", 0) * 0.12 + inventory.get("shield", 0) * 0.18)
+            damage = 18 if mob["type"] == "boss" else (8 if mob["type"] == "zombie" else 5)
+            player_health = max(0, player_health - max(1, int(damage * (1 - reduction))))
+            mob["cooldown"] = 1.3 if mob["type"] == "boss" else 1.1
             if player_health == 0:
                 player_health = 100
                 px, pz = 8.0, 8.0
                 py = ground_height(px, pz) + 1.6
                 print("Вы возродились!", flush=True)
+
+def update_weather(dt):
+    global weather, weather_timer
+    weather_timer += dt
+    if weather_timer > 38:
+        weather_timer = 0
+        weather = random.choice(("clear", "rain", "snow", "storm"))
+
+def draw_weather():
+    if weather == "clear":
+        return
+    for _ in range(65 if weather == "storm" else 35):
+        x, y = random.randint(0, W), random.randint(0, H)
+        if weather == "snow":
+            pygame.draw.circle(screen, (245, 250, 255), (x, y), 2)
+        else:
+            pygame.draw.line(screen, (120, 175, 235), (x, y), (x - 5, y + 13), 2)
+
+def tame_wolf():
+    global tamed_wolves
+    target, best = None, 3.0
+    for mob in mobs:
+        if mob.get("type") == "wolf":
+            distance = math.hypot(mob["x"] - px, mob["z"] - pz)
+            if distance < best:
+                best, target = distance, mob
+    if target and inventory.get("meat", 0) > 0:
+        inventory["meat"] -= 1
+        target["type"] = "tamed_wolf"
+        tamed_wolves += 1
+        print("Волк приручён и теперь следует за тобой!", flush=True)
+    else:
+        print("Нужны мясо и волк рядом.", flush=True)
+
+def use_portal():
+    global px, py, pz, portal_world
+    for (bx, by, bz), block in list(world.items()):
+        if block == "portal" and math.hypot(bx + 0.5 - px, bz + 0.5 - pz) < 2.2:
+            portal_world = (portal_world + 1) % 3
+            px, pz = ((12.0, 12.0) if portal_world == 1 else ((82.0, 82.0) if portal_world == 2 else (8.0, 8.0)))
+            py = ground_height(px, pz) + 1.6
+            print("Переход в другой мир!", flush=True)
+            return
+    print("Поставь портал и подойди к нему.", flush=True)
 
 def attack_mob():
     target = None
@@ -429,19 +508,21 @@ def attack_mob():
         if distance < best:
             best, target = distance, mob
     if target is not None:
-        target["hp"] -= 1
+        target["hp"] -= (5 if inventory.get("sword", 0) > 0 else 2)
         if target["hp"] <= 0:
             mobs.remove(target)
             inventory["sticks"] += 1
-            if target["type"] in ("zombie", "skeleton"):
-                inventory["coal"] += 1
+            if target["type"] in ("zombie", "skeleton", "boss"):
+                inventory["coal"] += (5 if target["type"] == "boss" else 1)
+            if target["type"] in ("pig", "cow"):
+                inventory["meat"] += 2
         return
 
 def draw_mobs():
     colors = {
         "zombie": (45, 145, 65), "skeleton": (220, 220, 205),
         "sheep": (235, 235, 225), "pig": (235, 135, 155),
-        "cow": (105, 75, 55)
+        "cow": (105, 75, 55), "wolf": (145, 145, 155), "tamed_wolf": (100, 175, 235), "boss": (100, 25, 35)
     }
     for mob in mobs:
         ground = ground_height(mob["x"], mob["z"])
@@ -453,10 +534,10 @@ def draw_mobs():
         color = colors.get(mob["type"], (180, 180, 180))
         pygame.draw.rect(screen, color, (sx - size // 2, sy - size, size, size * 2))
         pygame.draw.circle(screen, (25, 25, 25), (sx, sy - size // 2), max(1, size // 7))
-        if mob["type"] in ("zombie", "skeleton"):
+        if mob["type"] in ("zombie", "skeleton", "boss"):
             pygame.draw.rect(screen, (70, 20, 20), (sx - size // 2, sy - size - 5, size, 3))
             pygame.draw.rect(screen, (220, 45, 45), (sx - size // 2, sy - size - 5,
-                                                    int(size * mob["hp"] / 3), 3))
+                                                    int(size * mob["hp"] / max(1, mob.get("max_hp", 3))), 3))
 
 def draw_health():
     bar_x, bar_y, bar_w, bar_h = 12, 42, 180, 18
@@ -552,35 +633,27 @@ buttons = {
     "mine": pygame.Rect(W - button_size * 2.25, H - button_size * 2.25, button_size * 1.35, button_size * 0.82),
     "place": pygame.Rect(W - button_size * 1.05 - 12, H - button_size * 2.25, button_size * 1.35, button_size * 0.82),
     "craft": pygame.Rect(W - button_size * 2.25, H - button_size * 3.2, button_size * 2.55, button_size * 0.75),
-    "attack": pygame.Rect(W - button_size * 3.75, H - button_size * 1.15, button_size * 1.35, button_size)
+    "attack": pygame.Rect(W - button_size * 3.75, H - button_size * 1.15, button_size * 1.35, button_size),
+    "tame": pygame.Rect(W - button_size * 4.0, H - button_size * 2.25, button_size * 1.25, button_size * 0.82),
+    "portal": pygame.Rect(W - button_size * 3.75, H - button_size * 3.2, button_size * 1.35, button_size * 0.75)
 }
 
-# Ячейки выбора блоков
-inventory_items = ["dirt", "stone", "wood", "coal", "iron", "diamond",
-                   "planks", "sticks", "glass", "brick", "table", "chair", "bed", "sword"]
-
+# Большой инвентарь: две страницы по 14 предметов.
+inventory_items = ["dirt", "stone", "wood", "coal", "iron", "gold", "diamond",
+                   "planks", "sticks", "glass", "brick", "table", "chair", "bed",
+                   "sword", "armor", "shield", "door", "portal", "meat", "snow", "cactus"]
 item_names = {
-    "dirt": "Земля",
-    "stone": "Камень",
-    "wood": "Дерево",
-    "coal": "Уголь",
-    "iron": "Железо",
-    "diamond": "Алмаз",
-    "planks": "Доски",
-    "sticks": "Палки",
-    "glass": "Стекло",
-    "brick": "Кирпич",
-    "table": "Стол",
-    "chair": "Стул",
-    "bed": "Кровать",
-    "sword": "Меч"
+    "dirt":"Земля", "stone":"Камень", "wood":"Дерево", "coal":"Уголь",
+    "iron":"Железо", "gold":"Золото", "diamond":"Алмаз", "planks":"Доски",
+    "sticks":"Палки", "glass":"Стекло", "brick":"Кирпич", "table":"Стол",
+    "chair":"Стул", "bed":"Кровать", "sword":"Меч", "armor":"Броня",
+    "shield":"Щит", "door":"Дверь", "portal":"Портал", "meat":"Мясо",
+    "snow":"Снег", "cactus":"Кактус"
 }
 item_label_font = pygame.font.Font(None, 18)
-
-inventory_rects = [
-    pygame.Rect(10 + (i % 7) * 82, 85 + (i // 7) * 72, 76, 62)
-    for i in range(len(inventory_items))
-]
+slot_w = max(54, int(W * 0.068))
+inventory_rects = [pygame.Rect(10 + (i % 7) * (slot_w + 5), 82 + (i // 7) * 66, slot_w, 52) for i in range(14)]
+page_rect = pygame.Rect(W - 120, 82, 105, 45)
 
 labels = {
     "jump": "ПРЫЖОК",
@@ -588,44 +661,35 @@ labels = {
     "mine": "КОПАТЬ",
     "place": "СТАВИТЬ",
     "craft": "КРАФТ",
-    "attack": "УДАР"
+    "attack": "УДАР", "tame": "ВОЛК", "portal": "ПОРТАЛ"
 }
 
 def draw_controls():
-    # Панель инвентаря
-    for i, item in enumerate(inventory_items):
+    visible_items = inventory_items[inventory_page * 14:(inventory_page + 1) * 14]
+    for i, item in enumerate(visible_items):
         rect = inventory_rects[i]
-
         color = COLORS.get(item, (180, 180, 180))
-        pygame.draw.rect(screen, (35, 40, 50), rect, border_radius=8)
-        pygame.draw.rect(screen, color, rect.inflate(-12, -12), border_radius=5)
-
-        if item == selected_block:
-            pygame.draw.rect(screen, (255, 230, 50), rect, 3, border_radius=8)
-        else:
-            pygame.draw.rect(screen, (210, 210, 210), rect, 1, border_radius=8)
-
-        count = font.render(str(inventory[item]), True, (255, 255, 255))
-        screen.blit(count, (rect.x + 5, rect.y + 5))
-        item_label = item_label_font.render(item_names[item], True, (255, 255, 255))
-        screen.blit(item_label, item_label.get_rect(center=(rect.centerx, rect.bottom + 12)))
-
-    # Аналоговый джойстик
+        pygame.draw.rect(screen, (28, 35, 45), rect, border_radius=8)
+        pygame.draw.rect(screen, color, rect.inflate(-10, -10), border_radius=5)
+        pygame.draw.rect(screen, (255, 220, 55) if item == selected_block else (190, 200, 210),
+                         rect, 3 if item == selected_block else 1, border_radius=8)
+        count = item_label_font.render(str(inventory.get(item, 0)), True, (255,255,255))
+        screen.blit(count, (rect.x + 4, rect.y + 2))
+        label = item_label_font.render(item_names[item], True, (255,255,255))
+        screen.blit(label, label.get_rect(center=(rect.centerx, rect.bottom + 10)))
+    pygame.draw.rect(screen, (40, 65, 85), page_rect, border_radius=8)
+    page_text = item_label_font.render("СУМКА " + str(inventory_page + 1) + "/2", True, (255,255,255))
+    screen.blit(page_text, page_text.get_rect(center=page_rect.center))
     cx, cy = joystick_center
-    pygame.draw.circle(screen, (35, 45, 55), (cx, cy), joystick_radius)
-    pygame.draw.circle(screen, (190, 200, 210), (cx, cy), joystick_radius, 3)
-    knob_x = int(cx + joystick_vector[0] * joystick_radius)
-    knob_y = int(cy + joystick_vector[1] * joystick_radius)
-    pygame.draw.circle(screen, (105, 125, 145), (knob_x, knob_y), int(joystick_radius * 0.43))
-    pygame.draw.circle(screen, (225, 230, 235), (knob_x, knob_y), int(joystick_radius * 0.43), 2)
-
-    # Кнопки действий
+    pygame.draw.circle(screen, (30, 42, 54), (cx, cy), joystick_radius)
+    pygame.draw.circle(screen, (205, 215, 225), (cx, cy), joystick_radius, 3)
+    knob_x, knob_y = int(cx + joystick_vector[0] * joystick_radius), int(cy + joystick_vector[1] * joystick_radius)
+    pygame.draw.circle(screen, (105, 135, 160), (knob_x, knob_y), int(joystick_radius * 0.43))
+    pygame.draw.circle(screen, (235, 240, 245), (knob_x, knob_y), int(joystick_radius * 0.43), 2)
     for name, rect in buttons.items():
-        active = name in actions
-        fill = (75, 105, 125) if active else (45, 55, 65)
-        pygame.draw.rect(screen, fill, rect, border_radius=10)
-        pygame.draw.rect(screen, (210, 220, 230), rect, 2, border_radius=10)
-        text = item_label_font.render(labels[name], True, (255, 255, 255))
+        pygame.draw.rect(screen, (75, 115, 145) if name in actions else (38, 52, 65), rect, border_radius=12)
+        pygame.draw.rect(screen, (215, 225, 235), rect, 2, border_radius=12)
+        text = item_label_font.render(labels[name], True, (255,255,255))
         screen.blit(text, text.get_rect(center=rect.center))
 
 
@@ -681,7 +745,9 @@ def craft_planks():
         ("planks", 3, "table", 1, "Создан стол"),
         ("planks", 2, "chair", 1, "Создан стул"),
         ("planks", 3, "bed", 1, "Создана кровать"),
-        ("iron", 2, "sword", 1, "Создан железный меч")
+        ("iron", 2, "sword", 1, "Создан железный меч"),
+        ("iron", 4, "armor", 1, "Создана броня"), ("iron", 2, "shield", 1, "Создан щит"),
+        ("planks", 2, "door", 1, "Создана дверь"), ("diamond", 2, "portal", 1, "Создан блок портала")
     ]
     for source_item, needed, result_item, amount, message in recipes:
         if inventory.get(source_item, 0) >= needed:
@@ -700,14 +766,18 @@ def handle_button(name):
         craft_planks()
     elif name == "attack":
         attack_mob()
+    elif name == "tame":
+        tame_wolf()
+    elif name == "portal":
+        use_portal()
 
 def move_player():
     global px, py, pz, velocity_y
 
     keys = pygame.key.get_pressed()
-    speed = 0.09
+    speed = 0.115
     if "sprint" in actions or keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]:
-        speed *= 1.65
+        speed *= 1.75
 
     # Аналоговый джойстик: X — в стороны, Y — вперёд/назад.
     move_x = joystick_vector[0]
@@ -739,7 +809,7 @@ def move_player():
 
     if ("jump" in actions or keys[pygame.K_SPACE]) and abs(velocity_y) < 0.001:
         if py <= ground_height(px, pz) + 1.61:
-            velocity_y = 0.18
+            velocity_y = 0.21
 
     velocity_y -= 0.012
     py += velocity_y
@@ -766,10 +836,14 @@ def button_at(pos):
     return None
 
 def inventory_at(pos):
-    global selected_block
+    global selected_block, inventory_page
+    if page_rect.collidepoint(pos):
+        inventory_page = 1 - inventory_page
+        return True
+    visible_items = inventory_items[inventory_page * 14:(inventory_page + 1) * 14]
     for i, rect in enumerate(inventory_rects):
-        if rect.collidepoint(pos):
-            selected_block = inventory_items[i]
+        if rect.collidepoint(pos) and i < len(visible_items):
+            selected_block = visible_items[i]
             return True
     return False
 
@@ -809,7 +883,7 @@ while running:
                 yaw += 0.12
             elif event.key == pygame.K_SPACE:
                 if abs(velocity_y) < 0.001:
-                    velocity_y = 0.18
+                    velocity_y = 0.21
 
         elif event.type == pygame.MOUSEBUTTONDOWN:
             pos = mouse_to_screen(event.pos)
@@ -818,7 +892,7 @@ while running:
 
             name = button_at(pos)
             if name:
-                if name in ("mine", "place", "craft", "attack"):
+                if name in ("mine", "place", "craft", "attack", "tame", "portal"):
                     handle_button(name)
                 else:
                     actions.add(name)
@@ -846,8 +920,8 @@ while running:
                 if last_mouse:
                     dx = pos[0] - last_mouse[0]
                     dy = pos[1] - last_mouse[1]
-                    yaw += dx * 0.006
-                    pitch -= dy * 0.006
+                    yaw += dx * 0.0045
+                    pitch -= dy * 0.0045
                     pitch = max(-1.0, min(1.0, pitch))
                 last_mouse = pos
 
@@ -859,7 +933,7 @@ while running:
                 continue
 
             name = button_at(pos)
-            if name in ("mine", "place", "craft", "attack"):
+            if name in ("mine", "place", "craft", "attack", "tame", "portal"):
                 handle_button(name)
                 touches[event.finger_id] = {"kind": "tap", "pos": pos}
             elif name in ("jump", "sprint"):
@@ -888,8 +962,8 @@ while running:
                 if camera_last is not None:
                     dx = pos[0] - camera_last[0]
                     dy = pos[1] - camera_last[1]
-                    yaw += dx * 0.006
-                    pitch -= dy * 0.006
+                    yaw += dx * 0.0045
+                    pitch -= dy * 0.0045
                     pitch = max(-1.0, min(1.0, pitch))
                 camera_last = pos
 
@@ -905,10 +979,12 @@ while running:
 
     dt = min(clock.tick(60) / 1000.0, 0.05)
     day_clock += dt
+    update_weather(dt)
     move_player()
     update_builder()
     update_mobs(dt)
     draw_sky()
+    draw_weather()
 
     draw_world()
     draw_mobs()
@@ -919,6 +995,11 @@ while running:
     phase_name = "ДЕНЬ" if math.sin((day_clock % 120.0) / 120.0 * math.tau - math.pi / 2) > -0.15 else "НОЧЬ"
     time_label = item_label_font.render(phase_name, True, (255, 245, 170))
     screen.blit(time_label, (W - 90, 12))
+    weather_label = item_label_font.render("ПОГОДА: " + {"clear":"ЯСНО","rain":"ДОЖДЬ","snow":"СНЕГ","storm":"ГРОЗА"}.get(weather, "ЯСНО"), True, (255,255,255))
+    screen.blit(weather_label, (W - 160, 54))
+    biome_name = "ПУСТЫНЯ" if px >= 70 else ("СНЕЖНЫЕ ГОРЫ" if pz >= 72 else ("ЛЕС" if px < 34 else "РАВНИНЫ"))
+    biome_label = item_label_font.render("БИОМ: " + biome_name, True, (255,255,255))
+    screen.blit(biome_label, (W - 180, 76))
 
     info = font.render("MINICRAFT 3D | BIG WORLD | FPS: " +
                        str(int(clock.get_fps())), True, (255,255,255))
